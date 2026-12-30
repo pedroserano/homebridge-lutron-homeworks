@@ -101,6 +101,25 @@ Sample configuration with optional values (edit `~/.homebridge/config.json`):
     ],
 ```
 
+# Keypads
+
+Keypad buttons can be added as HomeKit switches. Each keypad is one accessory with one switch per button. Keypad addresses have three parts, `processor:link:keypad` (for example `01:04:10`).
+
+* **Learn mode** (easiest): set `"learnKeypads": true`, restart, and press each button you want in HomeKit. Then set it back to `false`. Learned buttons are kept.
+* **Config**: list them yourself:
+
+```
+"keypads": [
+  { "address": "01:04:10", "name": "Entry", "buttons": [ { "number": 1, "name": "Welcome" }, { "number": 2, "name": "Goodnight" } ] }
+]
+```
+
+* **Scan** (experimental): `"scanKeypads": true` sends `RKLS` to every keypad address and logs the ones that answer. It adds nothing: Lutron's protocol document does not say how a processor answers for an empty address, so compare the list with keypads you know about before relying on it.
+
+A switch shows the state of its button's LED. Changing it simulates a press and release, only if the LED does not already match. If the LED does not change within 2 seconds the switch goes back to the LED's state, so buttons without LED feedback act as momentary switches. Turning a lit switch off only works if pressing that button again turns its scene off.
+
+To remove a keypad, add its address to `ignoreDevices` and remove it from `keypads`.
+
 # Keeping accessories in HomeKit
 
 Homebridge deletes cached accessories (and with them their HomeKit rooms, scenes and automations) when no loaded plugin claims them. To avoid that:

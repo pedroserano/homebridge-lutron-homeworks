@@ -3,6 +3,12 @@ import { API, DynamicPlatformPlugin, Logger, PlatformAccessory, PlatformConfig, 
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings';
 import { LutronHomeworksPlatformAccessory } from './platformAccessory';
 import { ConnectionHandler, ConnectionConfig } from './connectionHandler';
+import { LutronKeypadAccessory, normalizeKeypadAddress } from './keypad';
+
+interface KeypadConfig {
+  name?: string;
+  buttons: { number: number; name?: string }[];
+}
 
 export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
   public readonly Service: typeof Service = this.api.hap.Service;
@@ -16,6 +22,12 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
   private ignoreDevices: string[] = [];
   private defaultFadeTime = 1;
   private fullDiscovery = false;
+  private keypads = new Map<string, KeypadConfig>();
+  private keypadHandlers = new Map<string, LutronKeypadAccessory>();
+  private learnKeypads = false;
+  private scanKeypads = false;
+  private scanFound = new Set<string>();
+  private scanTimer?: NodeJS.Timeout;
 
   constructor(
     public readonly log: Logger,
@@ -77,6 +89,19 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
       }
     }
 
+    this.learnKeypads = this.config.learnKeypads === true;
+    this.scanKeypads = this.config.scanKeypads === true;
+    for (const keypad of Array.isArray(this.config.keypads) ? this.config.keypads : []) {
+      const address = normalizeKeypadAddress(String(keypad?.address));
+      if (!address) {
+        log.warn('Ignoring keypad with invalid address (expected processor:link:keypad): %s', keypad?.address);
+        continue;
+      }
+      const buttons = (Array.isArray(keypad.buttons) ? keypad.buttons : [])
+        .filter(b => Number.isInteger(b?.number) && b.number >= 1 && b.number <= 24);
+      this.keypads.set(address, { name: keypad.name, buttons });
+    }
+
     const connectionConfig: ConnectionConfig = {
       // Explicit setting wins. If it's missing, infer TCP when a host is given and no serial path is set.
       connectionType: this.config.connectionType === 'tcp' ? 'tcp'
@@ -135,12 +160,17 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
       log.debug('Executed didFinishLaunching callback');
       // NO device discovery or writes here!
       this.restoreCachedAccessories();
+      this.addConfiguredKeypads();
     });
   }
 
   // Attach handlers to every cached accessory so it stays usable in HomeKit even if discovery never hears from it.
   restoreCachedAccessories() {
     for (const accessory of [...this.accessories]) {
+      if (accessory.context.type === 'keypad') {
+        this.restoreKeypad(accessory);
+        continue;
+      }
       const device = accessory.context.address;
       if (typeof device !== 'string') {
         this.log.warn('Cached accessory %s has no address. Skipping.', accessory.displayName);
@@ -174,10 +204,11 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     this.log.info('Starting device discovery');
     this.connection.write('\r');
     this.connection.write('DLMON\r');
+    this.discoverKeypads();
 
     const known = new Set<string>(Object.keys(this.devices));
     for (const accessory of this.accessories) {
-      if (typeof accessory.context.address === 'string') {
+      if (accessory.context.type !== 'keypad' && typeof accessory.context.address === 'string') {
         known.add(accessory.context.address);
       }
     }
@@ -215,6 +246,142 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
       this.connection.write('RDL, [' + configured + ']\r');
     }
     this.log.info('Finished device discovery');
+  }
+
+  discoverKeypads() {
+    const known = new Set<string>(this.keypads.keys());
+    for (const accessory of this.accessories) {
+      if (accessory.context.type === 'keypad') {
+        known.add(accessory.context.address);
+      }
+    }
+    if (known.size === 0 && !this.learnKeypads && !this.scanKeypads) {
+      return;
+    }
+
+    if (this.learnKeypads) {
+      this.log.info('Learning keypads: press a keypad button to add it as a switch');
+      this.connection.write('KBMON');
+    }
+    this.connection.write('KLMON');
+
+    if (this.scanKeypads) {
+      this.log.info('Scanning for keypads');
+      for (let processor = 1; processor <= 16; processor++) {
+        for (let link = 4; link <= 6; link++) {
+          for (let keypad = 1; keypad <= 32; keypad++) {
+            const address = normalizeKeypadAddress(processor + ':' + link + ':' + keypad);
+            this.connection.write('RKLS, [' + address + ']');
+          }
+        }
+      }
+    }
+    for (const address of known) {
+      this.connection.write('RKLS, [' + address + ']');
+    }
+  }
+
+  private getKeypadName(address: string): string {
+    return this.keypads.get(address)?.name || 'Keypad ' + address;
+  }
+
+  private restoreKeypad(accessory: PlatformAccessory) {
+    const address: string = accessory.context.address;
+    if (this.keypadHandlers.has(address)) {
+      return;
+    }
+    if (this.ignoreDevices.includes(address)) {
+      this.log.info('Keypad %s is marked as an ignored device. Removing from system.', address);
+      this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
+      this.accessories.splice(this.accessories.indexOf(accessory), 1);
+      return;
+    }
+    this.keypadHandlers.set(address, new LutronKeypadAccessory(this, accessory));
+  }
+
+  private addConfiguredKeypads() {
+    for (const [address, keypad] of this.keypads) {
+      for (const button of keypad.buttons) {
+        this.addButton(address, button.number, button.name);
+      }
+    }
+  }
+
+  // Creates the keypad accessory on its first button. A name from config replaces the stored one.
+  private addButton(address: string, button: number, name?: string) {
+    if (this.ignoreDevices.includes(address)) {
+      return;
+    }
+    let handler = this.keypadHandlers.get(address);
+    let accessory = this.accessories.find(a => a.context.type === 'keypad' && a.context.address === address);
+    const isNew = !accessory;
+    if (!accessory) {
+      this.log.info('Adding new keypad accessory:', address);
+      accessory = new this.api.platformAccessory(this.getKeypadName(address), this.api.hap.uuid.generate('keypad:' + address));
+      accessory.context = { type: 'keypad', address, buttons: {} };
+    }
+    if (!handler) {
+      handler = new LutronKeypadAccessory(this, accessory);
+      this.keypadHandlers.set(address, handler);
+    }
+
+    handler.setButton(button, name || accessory.context.buttons[button] || this.getKeypadName(address) + ' Button ' + button);
+
+    if (isNew) {
+      this.accessories.push(accessory);
+      this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
+    } else {
+      this.api.updatePlatformAccessories([accessory]);
+    }
+  }
+
+  // Returns true if the line was a keypad report.
+  private processKeypadLine(line: string): boolean {
+    const match = line.match(/\b(KBP|KLS), *\[([\d:]+)\], *(\d+)/);
+    if (!match) {
+      return false;
+    }
+    const address = normalizeKeypadAddress(match[2]);
+    if (!address) {
+      return true;
+    }
+
+    if (match[1] === 'KLS') {
+      if (this.scanKeypads) {
+        this.reportScan(address);
+      }
+      this.keypadHandlers.get(address)?.updateLeds(match[3]);
+      return true;
+    }
+
+    const button = Number(match[3]);
+    this.log.info('Keypad [%s] button %d pressed', address, button);
+    if (this.learnKeypads && button >= 1 && button <= 24 && !this.keypadHandlers.get(address)?.hasButton(button)) {
+      this.addButton(address, button);
+      // Ask for the LEDs so the new switch starts in the right state.
+      this.connection.write('RKLS, [' + address + ']');
+    }
+    return true;
+  }
+
+  // Logs each keypad that answers, then a summary once the replies stop.
+  private reportScan(address: string) {
+    if (!this.scanFound.has(address)) {
+      this.scanFound.add(address);
+      this.log.info('Scan: keypad address [%s] answered', address);
+    }
+    if (this.scanTimer) {
+      clearTimeout(this.scanTimer);
+    }
+    this.scanTimer = setTimeout(() => {
+      this.log.info('Scan: %d keypad addresses answered: %s', this.scanFound.size, [...this.scanFound].sort().join(', '));
+    }, 10000);
+  }
+
+  pressButton(address: string, button: number) {
+    // KBP alone is a press with no release, so send both.
+    this.connection.write('KBP, [' + address + '], ' + button);
+    this.connection.write('KBR, [' + address + '], ' + button);
   }
 
   addDevice(device: string, brightness: number) {
@@ -267,6 +434,9 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
   }
 
   processLine(line: string) {
+    if (this.processKeypadLine(line)) {
+      return;
+    }
     if (line.includes('DL, ')) {
       this.log.debug('Received line:', line);
       const sections = line.split(',');

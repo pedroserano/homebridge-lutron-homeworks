@@ -111,6 +111,45 @@
             "default": false,
             "description": "Scan every Homeworks address on startup to find new dimmers. Turn this on once to find newly added devices, then turn it off: the scan keeps the processor busy for a minute or more, and lights won't respond until it finishes."
          },
+         "learnKeypads": {
+            "title": "Learn keypad buttons",
+            "type": "boolean",
+            "default": false,
+            "description": "While on, every keypad button you press is added to HomeKit as a switch. Turn off when you have pressed the ones you want."
+         },
+         "scanKeypads": {
+            "title": "Scan for keypad addresses on startup",
+            "type": "boolean",
+            "default": false,
+            "description": "Ask every keypad address for its LED state and list the ones that answer in the log. Does not add switches."
+         },
+         "keypads": {
+            "title": "Keypads",
+            "type": "array",
+            "items": {
+               "type": "object",
+               "properties": {
+                  "address": {
+                     "type": "string",
+                     "placeholder": "<< 01:04:01 >>",
+                     "required": true,
+                     "description": "Keypad address as processor:link:keypad"
+                  },
+                  "name": { "type": "string", "placeholder": "<< Entry Keypad >>" },
+                  "buttons": {
+                     "type": "array",
+                     "items": {
+                        "type": "object",
+                        "properties": {
+                           "number": { "type": "integer", "minimum": 1, "maximum": 24, "required": true },
+                           "name": { "type": "string", "placeholder": "<< Goodnight >>" }
+                        }
+                     }
+                  }
+               }
+            },
+            "description": "Keypad buttons to show in HomeKit as switches"
+         },
          "devices": {
             "title": "Devices",
             "items": {
