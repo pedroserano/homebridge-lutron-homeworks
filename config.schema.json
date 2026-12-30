@@ -165,6 +165,12 @@
                      "required": true,
                      "description": "This is the address of the Lutron device inside Homeworks"
                   },
+                  "type": {
+                     "title": "Type",
+                     "type": "string",
+                     "default": "light",
+                     "oneOf": [ { "title": "Light", "enum": ["light"] }, { "title": "Fan", "enum": ["fan"] } ]
+                  },
                   "name": {
                      "type": "string",
                      "placeholder": "<< NAME >>",

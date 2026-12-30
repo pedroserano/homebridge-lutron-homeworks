@@ -101,6 +101,16 @@ Sample configuration with optional values (edit `~/.homebridge/config.json`):
     ],
 ```
 
+# Fans
+
+To show a switched fan as a fan instead of a light, add `"type": "fan"` to its entry in `devices`:
+
+```
+{ "address": "01:05:02:04", "name": "Master Bath Shower Fan", "type": "fan" }
+```
+
+It is on or off only, with no speed control. Changing the type replaces the accessory's light control, so add it back to any scenes and automations that used it.
+
 # Keypads
 
 Each keypad is one HomeKit accessory. Every button on it appears twice:

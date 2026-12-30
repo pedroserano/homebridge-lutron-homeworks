@@ -7,6 +7,7 @@ export class LutronHomeworksPlatformAccessory {
   private address: string;
   private fadeTime: number;
   private name: string;
+  private readonly fan: boolean;
 
   private states = {
     On: false,
@@ -28,13 +29,28 @@ export class LutronHomeworksPlatformAccessory {
       .setCharacteristic(this.platform.Characteristic.Model, 'Homeworks Illumination')
       .setCharacteristic(this.platform.Characteristic.SerialNumber, accessory.context.address);
 
-    this.service = this.accessory.getService(this.platform.Service.Lightbulb) || this.accessory.addService(this.platform.Service.Lightbulb);
+    this.fan = this.platform.isFan(this.address);
+    const type = this.fan ? this.platform.Service.Fan : this.platform.Service.Lightbulb;
+    // A cached accessory keeps its old service when "type" changes in the config.
+    const old = this.accessory.getService(this.fan ? this.platform.Service.Lightbulb : this.platform.Service.Fan);
+    if (old) {
+      this.accessory.removeService(old);
+    }
+    this.service = this.accessory.getService(type) || this.accessory.addService(type);
+    if (old) {
+      this.platform.api.updatePlatformAccessories([accessory]);
+    }
 
     this.service.setCharacteristic(this.platform.Characteristic.Name, accessory.context.name);
     
     this.service.getCharacteristic(this.platform.Characteristic.On)
       .on('set', this.setOn.bind(this))                // SET - bind to the `setOn` method below
       .on('get', this.getOn.bind(this));               // GET - bind to the `getOn` method below
+
+    // A fan is only on or off.
+    if (this.fan) {
+      return;
+    }
 
     // register handlers for the Brightness Characteristic
     this.service.getCharacteristic(this.platform.Characteristic.Brightness)
@@ -48,7 +64,11 @@ export class LutronHomeworksPlatformAccessory {
 
     this.platform.log.debug('Set Characteristic On ->', value);
 
-    this.platform.setState(this.address, this.states.On ? this.states.Brightness : 0, this.fadeTime );
+    if (this.fan) {
+      this.platform.setState(this.address, this.states.On ? 100 : 0, 0);
+    } else {
+      this.platform.setState(this.address, this.states.On ? this.states.Brightness : 0, this.fadeTime );
+    }
     this.service.updateCharacteristic(this.platform.Characteristic.On, value);
 
     callback(null);
@@ -89,6 +109,10 @@ export class LutronHomeworksPlatformAccessory {
     this.platform.log.debug('Updating On charactereistic asynchronously to', isOn);
     this.service.updateCharacteristic(this.platform.Characteristic.On, isOn );
     this.states.On = isOn as boolean;
+
+    if (this.fan) {
+      return;
+    }
 
     this.platform.log.debug('Updating Brightness charactereistic asynchronously to', brightness);
     this.service.updateCharacteristic(this.platform.Characteristic.Brightness, brightness);

@@ -60,6 +60,9 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
             const x = this.config.devices[i];
             if ('address' in x) {
               this.devices[x.address] = {};
+              if (x['type'] === 'fan') {
+                this.devices[x.address]['type'] = 'fan';
+              }
               if ('name' in x) {
                 this.devices[x.address]['name'] = x['name'];
                 this.log.debug('Found name ' + x['name'] + ' in customDevice ' + x.address);
@@ -537,6 +540,10 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     // KBP alone is a press with no release, so send both.
     this.connection.write('KBP, [' + address + '], ' + button);
     this.connection.write('KBR, [' + address + '], ' + button);
+  }
+
+  isFan(device: string): boolean {
+    return this.devices[device]?.['type'] === 'fan';
   }
 
   addDevice(device: string, brightness: number) {
