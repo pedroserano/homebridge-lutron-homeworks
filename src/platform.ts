@@ -11,7 +11,12 @@ export type ButtonShow = 'both' | 'button' | 'switch';
 interface KeypadConfig {
   name?: string;
   show?: ButtonShow;
-  buttons: { number: number; name?: string; show?: ButtonShow }[];
+  buttons: { number: number; name?: string; show?: ButtonShow; lights?: string[] }[];
+}
+
+// Turns "1.4.1.1.1", "[01:04:01:01:01]" etc. into the form the processor reports.
+function normalizeLightAddress(address: string): string {
+  return (String(address).match(/\d+/g) || []).map(part => part.padStart(2, '0')).join(':');
 }
 
 export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
@@ -33,6 +38,8 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
   private scanKeypads = false;
   private scanFound = new Set<string>();
   private scanTimer?: NodeJS.Timeout;
+  private levels = new Map<string, number>();
+  private sentLeds = new Map<string, boolean>();
 
   constructor(
     public readonly log: Logger,
@@ -103,7 +110,8 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
         continue;
       }
       const buttons = (Array.isArray(keypad.buttons) ? keypad.buttons : [])
-        .filter(b => Number.isInteger(b?.number) && b.number >= 1 && b.number <= 24);
+        .filter(b => Number.isInteger(b?.number) && b.number >= 1 && b.number <= 24)
+        .map(b => ({ ...b, lights: (Array.isArray(b.lights) ? b.lights : []).map(normalizeLightAddress).filter(Boolean) }));
       this.keypads.set(address, { name: keypad.name, show: keypad.show, buttons });
     }
 
@@ -221,6 +229,7 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     this.connection.write('\r');
     this.connection.write('DLMON\r');
     this.discoverKeypads();
+    this.queryLedLights(new Set([...Object.keys(this.devices), ...this.accessories.map(a => String(a.context.address))]));
 
     const known = new Set<string>(Object.keys(this.devices));
     for (const accessory of this.accessories) {
@@ -266,12 +275,54 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
 
   // The processor forgets monitoring settings with the session, and states may have changed meanwhile.
   refreshDevices() {
+    // The processor may have restarted and lost the LEDs we set, so send them all again.
+    this.sentLeds.clear();
+    this.levels.clear();
     this.connection.write('\r');
     this.connection.write('DLMON\r');
     // No keypad scan here: it is a startup diagnostic.
     this.discoverKeypads(false);
     for (const address of Object.keys(this.deviceHandlers)) {
       this.connection.write('RDL, [' + address + ']\r');
+    }
+    this.queryLedLights(new Set(Object.keys(this.deviceHandlers)));
+  }
+
+  // Asks for the level of any light that drives an LED and isn't already being asked about.
+  private queryLedLights(asked: Set<string>) {
+    for (const keypad of this.keypads.values()) {
+      for (const light of keypad.buttons.reduce<string[]>((all, b) => all.concat(b.lights || []), [])) {
+        if (!asked.has(light)) {
+          asked.add(light);
+          this.connection.write('RDL, [' + light + ']');
+        }
+      }
+    }
+  }
+
+  // Lights the button's LED while any of its lights is on. The processor ignores this for LEDs
+  // that HomeWorks programming already drives.
+  private syncLed(address: string, button: number, lights: string[], force = false) {
+    // Say nothing until the processor has reported at least one of the lights.
+    if (this.ignoreDevices.includes(address) || !lights.some(light => this.levels.has(light))) {
+      return;
+    }
+    const on = lights.some(light => (this.levels.get(light) || 0) > 0);
+    const key = address + '/' + button;
+    if (force || this.sentLeds.get(key) !== on) {
+      this.sentLeds.set(key, on);
+      this.connection.write('SETLED, [' + address + '], ' + button + ', ' + (on ? 1 : 0));
+    }
+  }
+
+  private updateLevel(light: string, brightness: number) {
+    this.levels.set(light, brightness);
+    for (const [address, keypad] of this.keypads) {
+      for (const button of keypad.buttons) {
+        if (button.lights?.includes(light)) {
+          this.syncLed(address, button.number, button.lights);
+        }
+      }
     }
   }
 
@@ -400,6 +451,13 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
       this.connection.write('RKLS, [' + address + ']');
     }
     this.keypadHandlers.get(address)?.handleButton(report, button);
+    // A tap can leave the keypad's LED out of step, so send it again after each release.
+    if (report === 'KBR') {
+      const lights = this.keypads.get(address)?.buttons.find(b => b.number === button)?.lights;
+      if (lights) {
+        this.syncLed(address, button, lights, true);
+      }
+    }
     return true;
   }
 
@@ -482,6 +540,7 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
       const address = sections[1].substring(2, sections[1].length - 1);
       const brightness = parseInt(sections[2]);
       this.log.debug(address + ',', brightness + '%');
+      this.updateLevel(address, brightness);
 
       if (address in this.deviceHandlers) {
         this.log.debug(address, ': Existing device. Updating characteristics.');

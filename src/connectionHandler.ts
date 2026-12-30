@@ -161,8 +161,10 @@ export class ConnectionHandler extends EventEmitter {
   }
 
   private handleData(data: string): void {
-    // Reset the backoff only once the processor actually talks to us.
-    this.reconnectAttempt = 0;
+    // Reset the backoff once the session is usable. A rejected login is also a reply, so it doesn't count.
+    if (!this.config.loginRequired || data.toLowerCase().includes('login successful')) {
+      this.reconnectAttempt = 0;
+    }
     this.buffer += data;
     
     const lines = this.buffer.split('\n');

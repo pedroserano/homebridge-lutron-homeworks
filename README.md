@@ -131,6 +131,16 @@ A switch shows the state of its button's LED. Changing it simulates a press and 
 
 To remove a keypad, add its address to `ignoreDevices` and remove it from `keypads`.
 
+# Keypad LEDs
+
+A button whose HomeWorks programming you removed no longer lights up by itself. List the lights it should follow, and the plugin turns its LED on while any of them is on and off when all are off:
+
+```
+{ "number": 5, "name": "Kitchen All", "show": "button", "lights": ["01:05:01:03", "01:05:01:04"] }
+```
+
+HomeWorks ignores this for an LED that its own programming still drives. The list only controls the LED: what the button does is set by your HomeKit automation.
+
 # Lost connections
 
 If the connection to the processor drops, or the processor isn't reachable at startup, the plugin retries after 1, 2, 5 and 10 seconds, then every 30 seconds. Once reconnected it turns monitoring back on and refreshes the state of known devices. Commands sent from HomeKit while disconnected are dropped, not queued.

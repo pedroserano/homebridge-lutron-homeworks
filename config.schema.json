@@ -144,6 +144,7 @@
                         "properties": {
                            "number": { "type": "integer", "minimum": 1, "maximum": 24, "required": true },
                            "name": { "type": "string", "placeholder": "<< Goodnight >>" },
+                           "lights": { "title": "Lights shown on the LED", "type": "array", "items": { "type": "string", "placeholder": "<< 01:04:01:01:01 >>" } },
                            "show": { "title": "Show as", "type": "string", "oneOf": [ { "title": "Programmable button and switch", "enum": ["both"] }, { "title": "Programmable button only", "enum": ["button"] }, { "title": "Switch only", "enum": ["switch"] } ] }
                         }
                      }
