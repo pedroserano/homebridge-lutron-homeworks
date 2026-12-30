@@ -25,6 +25,7 @@ export class LutronKeypadAccessory {
   private readonly armed = new Set<number>();
   private readonly singlePresses = new Map<number, NodeJS.Timeout>();
   private readonly echoUntil = new Map<number, number>();
+  private readonly litAtPress = new Map<number, string[]>();
   private leds = '';
 
   constructor(
@@ -115,6 +116,8 @@ export class LutronKeypadAccessory {
     if (report === 'KBP') {
       if (Date.now() >= (this.echoUntil.get(button) || 0)) {
         this.armed.add(button);
+        // Remembered now, so that lights this same press turns on are never turned straight off.
+        this.litAtPress.set(button, this.platform.litToggleLights(this.accessory.context.address, button));
       }
     } else if (report === 'KBR') {
       if (this.armed.delete(button)) {
@@ -138,9 +141,10 @@ export class LutronKeypadAccessory {
 
   private sendEvent(button: number, event: number) {
     this.singlePresses.delete(button);
-    // A single press on a toggle button with its lights on turns them off instead of telling HomeKit.
-    if (event === this.platform.Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS
-      && this.platform.toggleOff(this.accessory.context.address, button)) {
+    // A single press with the button's lights already on turns them off instead of telling HomeKit.
+    const lit = this.litAtPress.get(button) || [];
+    if (event === this.platform.Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS && lit.length > 0) {
+      this.platform.turnOff(lit);
       return;
     }
     this.buttonServices.get(button)?.updateCharacteristic(this.platform.Characteristic.ProgrammableSwitchEvent, event);

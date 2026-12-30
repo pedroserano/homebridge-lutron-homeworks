@@ -316,18 +316,20 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     }
   }
 
-  // For a "toggle" button whose lights are on: turns them off and returns true.
-  toggleOff(address: string, button: number): boolean {
+  // The lights a press should turn off: a button's lit lights, unless "toggle" is false.
+  litToggleLights(address: string, button: number): string[] {
     const keypad = this.keypads.get(address);
     const config = keypad?.buttons.find(b => b.number === button);
-    if ((config?.toggle ?? keypad?.toggle) !== true) {
-      return false;
+    if ((config?.toggle ?? keypad?.toggle) === false) {
+      return [];
     }
-    const lit = (config?.lights || []).filter(light => (this.levels.get(light) || 0) > 0);
-    for (const light of lit) {
+    return (config?.lights || []).filter(light => (this.levels.get(light) || 0) > 0);
+  }
+
+  turnOff(lights: string[]) {
+    for (const light of lights) {
       this.setState(light, 0, this.devices[light]?.['fadeTime'] ?? this.defaultFadeTime);
     }
-    return lit.length > 0;
   }
 
   private updateLevel(light: string, brightness: number) {
