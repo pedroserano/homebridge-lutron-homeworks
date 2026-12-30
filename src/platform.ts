@@ -26,6 +26,7 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
   private ignoreDevices: string[] = [];
   private defaultFadeTime = 1;
   private fullDiscovery = false;
+  private discoveryStarted = false;
   private keypads = new Map<string, KeypadConfig>();
   private keypadHandlers = new Map<string, LutronKeypadAccessory>();
   private learnKeypads = false;
@@ -156,7 +157,17 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
 
     this.connection.on('close', () => {
       this.log.warn('Connection closed, attempting to reconnect...');
-      // Optionally: attempt reconnect logic here
+    });
+
+    this.connection.on('reconnected', () => {
+      this.log.info('Reconnected to Lutron Homeworks');
+      // Same short delay as at startup. If the processor wasn't reachable then, discovery is still due.
+      setTimeout(() => this.discoveryStarted ? this.refreshDevices() : this.startDiscovery(), 100);
+    });
+
+    // Without a listener, an emitted 'error' (a rejected login) would crash the bridge.
+    this.connection.on('error', (err: Error) => {
+      this.log.error('Connection error:', err.message);
     });
 
     // Remove any .write() or .discoverDevices() calls from didFinishLaunching
@@ -206,6 +217,7 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
 
   discoverDevices() {
     this.log.info('Starting device discovery');
+    this.discoveryStarted = true;
     this.connection.write('\r');
     this.connection.write('DLMON\r');
     this.discoverKeypads();
@@ -252,14 +264,25 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     this.log.info('Finished device discovery');
   }
 
-  discoverKeypads() {
+  // The processor forgets monitoring settings with the session, and states may have changed meanwhile.
+  refreshDevices() {
+    this.connection.write('\r');
+    this.connection.write('DLMON\r');
+    // No keypad scan here: it is a startup diagnostic.
+    this.discoverKeypads(false);
+    for (const address of Object.keys(this.deviceHandlers)) {
+      this.connection.write('RDL, [' + address + ']\r');
+    }
+  }
+
+  discoverKeypads(scan = this.scanKeypads) {
     const known = new Set<string>(this.keypads.keys());
     for (const accessory of this.accessories) {
       if (accessory.context.type === 'keypad') {
         known.add(accessory.context.address);
       }
     }
-    if (known.size === 0 && !this.learnKeypads && !this.scanKeypads) {
+    if (known.size === 0 && !this.learnKeypads && !scan) {
       return;
     }
 
@@ -269,7 +292,7 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     this.connection.write('KBMON');
     this.connection.write('KLMON');
 
-    if (this.scanKeypads) {
+    if (scan) {
       this.log.info('Scanning for keypads');
       for (let processor = 1; processor <= 16; processor++) {
         for (let link = 4; link <= 6; link++) {

@@ -14,6 +14,10 @@ export interface ConnectionConfig {
   password?: string;
 }
 
+// Waits between reconnect attempts; the last one repeats until the processor is back.
+const RECONNECT_DELAYS_MS = [1000, 2000, 5000, 10000, 30000];
+const CONNECT_TIMEOUT_MS = 10000;
+
 export class ConnectionHandler extends EventEmitter {
   private connection: SerialPort | Socket | null = null;
   private readonly log: Logger;
@@ -21,6 +25,9 @@ export class ConnectionHandler extends EventEmitter {
   private buffer = '';
   private loginPending = false;
   private loginSent = false; 
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private reconnectAttempt = 0;
+  private closed = false;
 
   constructor(config: ConnectionConfig, log: Logger) {
     super();
@@ -56,6 +63,10 @@ export class ConnectionHandler extends EventEmitter {
 
       port.on('error', (err) => {
         this.log.error('Serial port error:', err.message);
+        // A port that never opened emits no 'close', so retry from here.
+        if (!port.isOpen) {
+          this.scheduleReconnect();
+        }
         reject(err);
       });
 
@@ -65,7 +76,7 @@ export class ConnectionHandler extends EventEmitter {
 
       port.on('close', () => {
         this.log.warn('Serial port closed');
-        this.emit('close');
+        this.handleDisconnect(port);
       });
     });
   }
@@ -76,8 +87,13 @@ export class ConnectionHandler extends EventEmitter {
       
       const socket = new Socket();
       
+      const timeout = setTimeout(() => socket.destroy(new Error('Connection timed out')), CONNECT_TIMEOUT_MS);
+
       socket.connect(this.config.port!, this.config.host!, () => {
+        clearTimeout(timeout);
         this.log.info('TCP connection established');
+        // Notices a processor that vanished without closing the connection, e.g. after a power cut.
+        socket.setKeepAlive(true, 30000);
         this.connection = socket;
         if (this.config.loginRequired && !this.loginSent) {
           this.sendImmediateLogin();
@@ -94,16 +110,44 @@ export class ConnectionHandler extends EventEmitter {
         this.handleData(data.toString());
       });
 
+      // 'close' follows every end, error and failed attempt, so reconnecting is handled only here.
       socket.on('close', () => {
+        clearTimeout(timeout);
         this.log.warn('TCP connection closed');
-        this.emit('close');
-      });
-
-      socket.on('end', () => {
-        this.log.warn('TCP connection ended');
-        this.emit('close');
+        this.handleDisconnect(socket);
       });
     });
+  }
+
+  private handleDisconnect(source: SerialPort | Socket): void {
+    // A late event from an old connection must not tear down its replacement.
+    if (this.connection !== null && this.connection !== source) {
+      return;
+    }
+    const wasConnected = this.connection !== null;
+    this.connection = null;
+    this.buffer = '';
+    this.loginSent = false;
+    this.loginPending = false;
+    if (wasConnected && !this.closed) {
+      this.emit('close');
+    }
+    this.scheduleReconnect();
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer || this.closed) {
+      return;
+    }
+    const delay = RECONNECT_DELAYS_MS[Math.min(this.reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)];
+    this.reconnectAttempt++;
+    this.log.info(`Reconnecting in ${delay / 1000}s`);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect()
+        .then(() => this.emit('reconnected'))
+        .catch((err) => this.log.debug('Reconnect failed:', err.message));
+    }, delay);
   }
 
   private sendImmediateLogin(): void {
@@ -117,6 +161,8 @@ export class ConnectionHandler extends EventEmitter {
   }
 
   private handleData(data: string): void {
+    // Reset the backoff only once the processor actually talks to us.
+    this.reconnectAttempt = 0;
     this.buffer += data;
     
     const lines = this.buffer.split('\n');
@@ -175,6 +221,11 @@ export class ConnectionHandler extends EventEmitter {
   }
 
   close(): void {
+    this.closed = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.connection) {
       if (this.config.connectionType === 'serial') {
         (this.connection as SerialPort).close();

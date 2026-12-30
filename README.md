@@ -131,6 +131,10 @@ A switch shows the state of its button's LED. Changing it simulates a press and 
 
 To remove a keypad, add its address to `ignoreDevices` and remove it from `keypads`.
 
+# Lost connections
+
+If the connection to the processor drops, or the processor isn't reachable at startup, the plugin retries after 1, 2, 5 and 10 seconds, then every 30 seconds. Once reconnected it turns monitoring back on and refreshes the state of known devices. Commands sent from HomeKit while disconnected are dropped, not queued.
+
 # Keeping accessories in HomeKit
 
 Homebridge deletes cached accessories (and with them their HomeKit rooms, scenes and automations) when no loaded plugin claims them. To avoid that:
