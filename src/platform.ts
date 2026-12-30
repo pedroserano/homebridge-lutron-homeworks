@@ -5,9 +5,13 @@ import { LutronHomeworksPlatformAccessory } from './platformAccessory';
 import { ConnectionHandler, ConnectionConfig } from './connectionHandler';
 import { LutronKeypadAccessory, normalizeKeypadAddress } from './keypad';
 
+// Which HomeKit controls a keypad button gets.
+export type ButtonShow = 'both' | 'button' | 'switch';
+
 interface KeypadConfig {
   name?: string;
-  buttons: { number: number; name?: string }[];
+  show?: ButtonShow;
+  buttons: { number: number; name?: string; show?: ButtonShow }[];
 }
 
 export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
@@ -99,7 +103,7 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
       }
       const buttons = (Array.isArray(keypad.buttons) ? keypad.buttons : [])
         .filter(b => Number.isInteger(b?.number) && b.number >= 1 && b.number <= 24);
-      this.keypads.set(address, { name: keypad.name, buttons });
+      this.keypads.set(address, { name: keypad.name, show: keypad.show, buttons });
     }
 
     const connectionConfig: ConnectionConfig = {
@@ -283,6 +287,13 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
 
   private getKeypadName(address: string): string {
     return this.keypads.get(address)?.name || 'Keypad ' + address;
+  }
+
+  // A button's "show" setting wins over its keypad's. Anything unrecognised means both.
+  getShow(address: string, button: number): ButtonShow {
+    const keypad = this.keypads.get(address);
+    const show = keypad?.buttons.find(b => b.number === button)?.show || keypad?.show;
+    return show === 'button' || show === 'switch' ? show : 'both';
   }
 
   private restoreKeypad(accessory: PlatformAccessory) {

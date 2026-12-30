@@ -15,10 +15,11 @@ export function normalizeKeypadAddress(address: string): string | null {
   return parts && parts.length === 3 ? parts.map(part => part.padStart(2, '0')).join(':') : null;
 }
 
-// One HomeKit accessory per keypad. Each button is a programmable button, which reports physical
+// One HomeKit accessory per keypad. By default each button is a programmable button, which reports physical
 // presses to HomeKit automations, and a switch, which shows the LED and presses the button.
 export class LutronKeypadAccessory {
   private readonly services = new Map<number, Service>();
+  private readonly buttons = new Set<number>();
   private readonly timers = new Map<number, NodeJS.Timeout>();
   private readonly buttonServices = new Map<number, Service>();
   private readonly armed = new Set<number>();
@@ -53,24 +54,24 @@ export class LutronKeypadAccessory {
   }
 
   hasButton(button: number): boolean {
-    return this.services.has(button);
+    return this.buttons.has(button);
   }
 
+  // Adds the button's services, and removes any the "show" setting no longer asks for.
   private addService(button: number) {
     const name: string = this.accessory.context.buttons[button];
     const subtype = 'button-' + button;
-    const service = this.accessory.getServiceById(this.platform.Service.Switch, subtype)
-      || this.accessory.addService(this.platform.Service.Switch, name, subtype);
+    const show = this.platform.getShow(this.accessory.context.address, button);
+    this.buttons.add(button);
 
-    this.setName(service, name);
+    const programmable = this.syncService(this.platform.Service.StatelessProgrammableSwitch, show !== 'switch', name, subtype);
+    if (programmable) {
+      programmable.setCharacteristic(this.platform.Characteristic.ServiceLabelIndex, button);
+      this.buttonServices.set(button, programmable);
+    }
 
-    const buttonService = this.accessory.getServiceById(this.platform.Service.StatelessProgrammableSwitch, subtype)
-      || this.accessory.addService(this.platform.Service.StatelessProgrammableSwitch, name, subtype);
-    this.setName(buttonService, name);
-    buttonService.setCharacteristic(this.platform.Characteristic.ServiceLabelIndex, button);
-    this.buttonServices.set(button, buttonService);
-
-    if (!this.services.has(button)) {
+    const service = this.syncService(this.platform.Service.Switch, show !== 'button', name, subtype);
+    if (service && !this.services.has(button)) {
       service.getCharacteristic(this.platform.Characteristic.On)
         .on('set', (value: CharacteristicValue, callback: CharacteristicSetCallback) => {
           this.setOn(button, value as boolean);
@@ -79,6 +80,20 @@ export class LutronKeypadAccessory {
         .on('get', (callback: CharacteristicGetCallback) => callback(null, this.isLit(button)));
       this.services.set(button, service);
     }
+  }
+
+  private syncService(type: typeof Service.Switch | typeof Service.StatelessProgrammableSwitch,
+    wanted: boolean, name: string, subtype: string): Service | undefined {
+    let service = this.accessory.getServiceById(type, subtype);
+    if (!wanted) {
+      if (service) {
+        this.accessory.removeService(service);
+      }
+      return undefined;
+    }
+    service = service || this.accessory.addService(type, name, subtype);
+    this.setName(service, name);
+    return service;
   }
 
   private setName(service: Service, name: string) {

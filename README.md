@@ -108,6 +108,12 @@ Each keypad is one HomeKit accessory. Every button on it appears twice:
 * A **programmable button**: pressing the physical button can run HomeKit automations (single press, double tap, hold). It works with no HomeWorks programming on the button. A single press is reported about half a second after release, to tell it apart from a double tap. Automations need a HomeKit home hub.
 * A **switch**: shows the button's LED and presses the button from HomeKit.
 
+To get only one of them, set `"show"` to `"button"` or `"switch"` (the default is `"both"`) on a keypad or on a single button. A button's setting wins over its keypad's. Removing a control also removes any automations that use it.
+
+```
+{ "address": "01:04:10", "show": "button", "buttons": [ { "number": 1 }, { "number": 2, "show": "both" } ] }
+```
+
  Keypad addresses have three parts, `processor:link:keypad` (for example `01:04:10`).
 
 * **Learn mode** (easiest): set `"learnKeypads": true`, restart, and press each button you want in HomeKit. Then set it back to `false`. Learned buttons are kept.

@@ -136,13 +136,15 @@
                      "description": "Keypad address as processor:link:keypad"
                   },
                   "name": { "type": "string", "placeholder": "<< Entry Keypad >>" },
+                  "show": { "title": "Show as", "type": "string", "oneOf": [ { "title": "Programmable button and switch", "enum": ["both"] }, { "title": "Programmable button only", "enum": ["button"] }, { "title": "Switch only", "enum": ["switch"] } ] },
                   "buttons": {
                      "type": "array",
                      "items": {
                         "type": "object",
                         "properties": {
                            "number": { "type": "integer", "minimum": 1, "maximum": 24, "required": true },
-                           "name": { "type": "string", "placeholder": "<< Goodnight >>" }
+                           "name": { "type": "string", "placeholder": "<< Goodnight >>" },
+                           "show": { "title": "Show as", "type": "string", "oneOf": [ { "title": "Programmable button and switch", "enum": ["both"] }, { "title": "Programmable button only", "enum": ["button"] }, { "title": "Switch only", "enum": ["switch"] } ] }
                         }
                      }
                   }
