@@ -138,6 +138,11 @@ export class LutronKeypadAccessory {
 
   private sendEvent(button: number, event: number) {
     this.singlePresses.delete(button);
+    // A single press on a toggle button with its lights on turns them off instead of telling HomeKit.
+    if (event === this.platform.Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS
+      && this.platform.toggleOff(this.accessory.context.address, button)) {
+      return;
+    }
     this.buttonServices.get(button)?.updateCharacteristic(this.platform.Characteristic.ProgrammableSwitchEvent, event);
   }
 

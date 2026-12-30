@@ -139,6 +139,8 @@ A button whose HomeWorks programming you removed no longer lights up by itself. 
 { "number": 5, "name": "Kitchen All", "show": "button", "lights": ["01:05:01:03", "01:05:01:04"] }
 ```
 
+Add `"toggle": true` (on a button, or on a keypad for all its buttons) to make a second press turn them off. While any listed light is on, a single press turns the listed lights off and HomeKit is not told; while all are off, it runs your automation. Only use it on buttons whose HomeWorks programming you removed, and only for programmable buttons with a `lights` list.
+
 HomeWorks ignores this for an LED that its own programming still drives. The list only controls the LED: what the button does is set by your HomeKit automation.
 
 # Lost connections

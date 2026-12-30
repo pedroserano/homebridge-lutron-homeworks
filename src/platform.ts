@@ -11,7 +11,8 @@ export type ButtonShow = 'both' | 'button' | 'switch';
 interface KeypadConfig {
   name?: string;
   show?: ButtonShow;
-  buttons: { number: number; name?: string; show?: ButtonShow; lights?: string[] }[];
+  toggle?: boolean;
+  buttons: { number: number; name?: string; show?: ButtonShow; lights?: string[]; toggle?: boolean }[];
 }
 
 // Turns "1.4.1.1.1", "[01:04:01:01:01]" etc. into the form the processor reports.
@@ -112,7 +113,7 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
       const buttons = (Array.isArray(keypad.buttons) ? keypad.buttons : [])
         .filter(b => Number.isInteger(b?.number) && b.number >= 1 && b.number <= 24)
         .map(b => ({ ...b, lights: (Array.isArray(b.lights) ? b.lights : []).map(normalizeLightAddress).filter(Boolean) }));
-      this.keypads.set(address, { name: keypad.name, show: keypad.show, buttons });
+      this.keypads.set(address, { name: keypad.name, show: keypad.show, toggle: keypad.toggle, buttons });
     }
 
     const connectionConfig: ConnectionConfig = {
@@ -313,6 +314,20 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
       this.sentLeds.set(key, on);
       this.connection.write('SETLED, [' + address + '], ' + button + ', ' + (on ? 1 : 0));
     }
+  }
+
+  // For a "toggle" button whose lights are on: turns them off and returns true.
+  toggleOff(address: string, button: number): boolean {
+    const keypad = this.keypads.get(address);
+    const config = keypad?.buttons.find(b => b.number === button);
+    if ((config?.toggle ?? keypad?.toggle) !== true) {
+      return false;
+    }
+    const lit = (config?.lights || []).filter(light => (this.levels.get(light) || 0) > 0);
+    for (const light of lit) {
+      this.setState(light, 0, this.devices[light]?.['fadeTime'] ?? this.defaultFadeTime);
+    }
+    return lit.length > 0;
   }
 
   private updateLevel(light: string, brightness: number) {
