@@ -115,7 +115,7 @@
             "title": "Learn keypad buttons",
             "type": "boolean",
             "default": false,
-            "description": "While on, every keypad button you press is added to HomeKit as a switch. Turn off when you have pressed the ones you want."
+            "description": "While on, every keypad button you press is added to HomeKit. Turn off when you have pressed the ones you want."
          },
          "scanKeypads": {
             "title": "Scan for keypad addresses on startup",
@@ -148,7 +148,7 @@
                   }
                }
             },
-            "description": "Keypad buttons to show in HomeKit as switches"
+            "description": "Keypad buttons to show in HomeKit"
          },
          "devices": {
             "title": "Devices",

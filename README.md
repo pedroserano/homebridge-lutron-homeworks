@@ -103,7 +103,12 @@ Sample configuration with optional values (edit `~/.homebridge/config.json`):
 
 # Keypads
 
-Keypad buttons can be added as HomeKit switches. Each keypad is one accessory with one switch per button. Keypad addresses have three parts, `processor:link:keypad` (for example `01:04:10`).
+Each keypad is one HomeKit accessory. Every button on it appears twice:
+
+* A **programmable button**: pressing the physical button can run HomeKit automations (single press, double tap, hold). It works with no HomeWorks programming on the button. A single press is reported about half a second after release, to tell it apart from a double tap. Automations need a HomeKit home hub.
+* A **switch**: shows the button's LED and presses the button from HomeKit.
+
+ Keypad addresses have three parts, `processor:link:keypad` (for example `01:04:10`).
 
 * **Learn mode** (easiest): set `"learnKeypads": true`, restart, and press each button you want in HomeKit. Then set it back to `false`. Learned buttons are kept.
 * **Config**: list them yourself:

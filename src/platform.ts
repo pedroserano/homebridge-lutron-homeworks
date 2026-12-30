@@ -260,9 +260,9 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     }
 
     if (this.learnKeypads) {
-      this.log.info('Learning keypads: press a keypad button to add it as a switch');
-      this.connection.write('KBMON');
+      this.log.info('Learning keypads: press a keypad button to add it');
     }
+    this.connection.write('KBMON');
     this.connection.write('KLMON');
 
     if (this.scanKeypads) {
@@ -297,6 +297,8 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
       return;
     }
     this.keypadHandlers.set(address, new LutronKeypadAccessory(this, accessory));
+    // Saves any services added since the accessory was cached.
+    this.api.updatePlatformAccessories([accessory]);
   }
 
   private addConfiguredKeypads() {
@@ -337,7 +339,7 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
 
   // Returns true if the line was a keypad report.
   private processKeypadLine(line: string): boolean {
-    const match = line.match(/\b(KBP|KLS), *\[([\d:]+)\], *(\d+)/);
+    const match = line.match(/\b(KBP|KBR|KBH|KBDT|KLS), *\[([\d:]+)\], *(\d+)/);
     if (!match) {
       return false;
     }
@@ -354,13 +356,16 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
       return true;
     }
 
+    const report = match[1];
     const button = Number(match[3]);
-    this.log.info('Keypad [%s] button %d pressed', address, button);
-    if (this.learnKeypads && button >= 1 && button <= 24 && !this.keypadHandlers.get(address)?.hasButton(button)) {
+    this.log.info('Keypad [%s] button %d %s', address, button,
+      { KBP: 'pressed', KBR: 'released', KBH: 'held', KBDT: 'double tapped' }[report]);
+    if (report === 'KBP' && this.learnKeypads && button >= 1 && button <= 24 && !this.keypadHandlers.get(address)?.hasButton(button)) {
       this.addButton(address, button);
       // Ask for the LEDs so the new switch starts in the right state.
       this.connection.write('RKLS, [' + address + ']');
     }
+    this.keypadHandlers.get(address)?.handleButton(report, button);
     return true;
   }
 
