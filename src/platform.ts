@@ -15,6 +15,9 @@ interface KeypadConfig {
   buttons: { number: number; name?: string; show?: ButtonShow; lights?: string[]; toggle?: boolean }[];
 }
 
+// Light commands arriving this soon after a press are taken to be that button's HomeKit automation.
+const LEARN_LIGHTS_MS = 3000;
+
 // Turns "1.4.1.1.1", "[01:04:01:01:01]" etc. into the form the processor reports.
 function normalizeLightAddress(address: string): string {
   return (String(address).match(/\d+/g) || []).map(part => part.padStart(2, '0')).join(':');
@@ -41,6 +44,7 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
   private scanTimer?: NodeJS.Timeout;
   private levels = new Map<string, number>();
   private sentLeds = new Map<string, boolean>();
+  private learning?: { address: string; button: number; lights: Set<string>; heard: boolean; timer: NodeJS.Timeout };
 
   constructor(
     public readonly log: Logger,
@@ -301,9 +305,65 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     }
   }
 
+  // A "lights" list in the config wins; otherwise what was learned from the button's automation.
+  private lightsFor(address: string, button: number): string[] {
+    const configured = this.keypads.get(address)?.buttons.find(b => b.number === button)?.lights;
+    return configured?.length ? configured : this.keypadHandlers.get(address)?.learnedLights(button) || [];
+  }
+
+  // Called when a press is passed to HomeKit, to see which lights its automation then turns on.
+  learnLights(address: string, button: number) {
+    this.finishLearning();
+    this.learning = { address, button, lights: new Set(), heard: false, timer: setTimeout(() => this.finishLearning(), LEARN_LIGHTS_MS) };
+  }
+
+  private finishLearning() {
+    const learning = this.learning;
+    if (!learning) {
+      return;
+    }
+    clearTimeout(learning.timer);
+    this.learning = undefined;
+    // No commands at all says nothing: there may be no automation, or the home hub may be away.
+    if (!learning.heard) {
+      return;
+    }
+    const { address, button } = learning;
+    const lights = [...learning.lights].sort();
+    this.log.info('Keypad [%s] button %d controls %d light(s): %s', address, button, lights.length, lights.join(', '));
+    this.keypadHandlers.get(address)?.setLearnedLights(button, lights);
+    const accessory = this.accessories.find(a => a.context.type === 'keypad' && a.context.address === address);
+    if (accessory) {
+      this.api.updatePlatformAccessories([accessory]);
+    }
+    if (lights.length) {
+      this.syncLed(address, button, true);
+    } else if (this.sentLeds.get(address + '/' + button)) {
+      this.sentLeds.set(address + '/' + button, false);
+      this.connection.write('SETLED, [' + address + '], ' + button + ', 0');
+    }
+  }
+
+  // The lights a press should turn off: a button's lit lights, unless "toggle" is false.
+  litToggleLights(address: string, button: number): string[] {
+    const keypad = this.keypads.get(address);
+    const config = keypad?.buttons.find(b => b.number === button);
+    if ((config?.toggle ?? keypad?.toggle) === false) {
+      return [];
+    }
+    return this.lightsFor(address, button).filter(light => (this.levels.get(light) || 0) > 0);
+  }
+
+  turnOff(lights: string[]) {
+    for (const light of lights) {
+      this.fade(light, 0, this.devices[light]?.['fadeTime'] ?? this.defaultFadeTime);
+    }
+  }
+
   // Lights the button's LED while any of its lights is on. The processor ignores this for LEDs
   // that HomeWorks programming already drives.
-  private syncLed(address: string, button: number, lights: string[], force = false) {
+  private syncLed(address: string, button: number, force = false) {
+    const lights = this.lightsFor(address, button);
     // Say nothing until the processor has reported at least one of the lights.
     if (this.ignoreDevices.includes(address) || !lights.some(light => this.levels.has(light))) {
       return;
@@ -316,28 +376,12 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     }
   }
 
-  // The lights a press should turn off: a button's lit lights, unless "toggle" is false.
-  litToggleLights(address: string, button: number): string[] {
-    const keypad = this.keypads.get(address);
-    const config = keypad?.buttons.find(b => b.number === button);
-    if ((config?.toggle ?? keypad?.toggle) === false) {
-      return [];
-    }
-    return (config?.lights || []).filter(light => (this.levels.get(light) || 0) > 0);
-  }
-
-  turnOff(lights: string[]) {
-    for (const light of lights) {
-      this.setState(light, 0, this.devices[light]?.['fadeTime'] ?? this.defaultFadeTime);
-    }
-  }
-
   private updateLevel(light: string, brightness: number) {
     this.levels.set(light, brightness);
-    for (const [address, keypad] of this.keypads) {
-      for (const button of keypad.buttons) {
-        if (button.lights?.includes(light)) {
-          this.syncLed(address, button.number, button.lights);
+    for (const [address, handler] of this.keypadHandlers) {
+      for (const button of handler.buttonNumbers()) {
+        if (this.lightsFor(address, button).includes(light)) {
+          this.syncLed(address, button);
         }
       }
     }
@@ -470,10 +514,7 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     this.keypadHandlers.get(address)?.handleButton(report, button);
     // A tap can leave the keypad's LED out of step, so send it again after each release.
     if (report === 'KBR') {
-      const lights = this.keypads.get(address)?.buttons.find(b => b.number === button)?.lights;
-      if (lights) {
-        this.syncLed(address, button, lights, true);
-      }
+      this.syncLed(address, button, true);
     }
     return true;
   }
@@ -569,7 +610,18 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     }
   }
 
+  // A light command from HomeKit.
   setState(device: string, brightness: number, fadeTime: number) {
+    if (this.learning) {
+      this.learning.heard = true;
+      if (brightness > 0) {
+        this.learning.lights.add(device);
+      }
+    }
+    this.fade(device, brightness, fadeTime);
+  }
+
+  private fade(device: string, brightness: number, fadeTime: number) {
     this.connection.write('FADEDIM, ' + brightness + ', ' + fadeTime + ', 0, [' + device + ']\r');
   }
 

@@ -48,6 +48,19 @@ export class LutronKeypadAccessory {
     }
   }
 
+  buttonNumbers(): number[] {
+    return [...this.buttons];
+  }
+
+  // Kept with the cached accessory, so it survives restarts.
+  learnedLights(button: number): string[] {
+    return this.accessory.context.lights?.[button] || [];
+  }
+
+  setLearnedLights(button: number, lights: string[]) {
+    this.accessory.context.lights = { ...this.accessory.context.lights, [button]: lights };
+  }
+
   // Adds the button, or renames it if it already exists.
   setButton(button: number, name: string) {
     this.accessory.context.buttons[button] = name;
@@ -146,6 +159,9 @@ export class LutronKeypadAccessory {
     if (event === this.platform.Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS && lit.length > 0) {
       this.platform.turnOff(lit);
       return;
+    }
+    if (event === this.platform.Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS) {
+      this.platform.learnLights(this.accessory.context.address, button);
     }
     this.buttonServices.get(button)?.updateCharacteristic(this.platform.Characteristic.ProgrammableSwitchEvent, event);
   }

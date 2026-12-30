@@ -131,17 +131,16 @@ A switch shows the state of its button's LED. Changing it simulates a press and 
 
 To remove a keypad, add its address to `ignoreDevices` and remove it from `keypads`.
 
-# Keypad LEDs
+# Keypad LEDs and toggling
 
-A button whose HomeWorks programming you removed no longer lights up by itself. List the lights it should follow, and the plugin turns its LED on while any of them is on and off when all are off:
+For a button whose HomeWorks programming you removed, just set up its **Single Press** automation in the Home app. Press the button once: the plugin notes which Lutron lights HomeKit turns on in the next 3 seconds. After that:
 
-```
-{ "number": 5, "name": "Kitchen All", "show": "button", "lights": ["01:05:01:03", "01:05:01:04"] }
-```
+* The button's LED is on while any of those lights is on, and off when all are off.
+* Pressing it while any is on turns them off, without telling HomeKit. Pressing it while all are off runs your automation again, and relearns the lights.
 
-A second press turns them off: if any listed light is on when you press, a single press turns the listed lights off and HomeKit is not told; if all are off, it runs your automation. This is on by default for every programmable button with a `lights` list. Set `"toggle": false` on a button, or on a keypad for all its buttons, to turn it off, in particular where HomeWorks programming still controls the lights.
+If you change an automation, turn the button's lights off and press it once. Only lights controlled by this plugin can be learned. Avoid controlling other lights in those 3 seconds, or they will be learned too.
 
-HomeWorks ignores this for an LED that its own programming still drives. The list only controls the LED: what the button does is set by your HomeKit automation.
+Set `"toggle": false` on a button or keypad to keep the LED but not toggle. To choose the lights yourself instead of learning them, give a button a `"lights": ["01:05:01:03"]` list. HomeWorks ignores LED commands for an LED that its own programming still drives.
 
 # Lost connections
 
