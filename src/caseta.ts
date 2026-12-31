@@ -14,6 +14,8 @@ const REQUEST_TIMEOUT_MS = 10000;
 const PING_INTERVAL_MS = 30000;
 const RETRY_DELAYS_MS = [1000, 2000, 5000, 10000, 30000];
 
+export const CREDENTIALS_FILE = 'lutron-homeworks-caseta.json';
+
 export interface Pico {
   name: string;
   serial: string;
@@ -63,6 +65,10 @@ export class CasetaBridge {
   private stopped = false;
   private retryTimer?: NodeJS.Timeout;
   private pingTimer?: NodeJS.Timeout;
+  // Called once every Pico has been found and subscribed to.
+  onReady?: () => void;
+  // Called when the bridge is waiting for its button to be pressed.
+  onWaiting?: () => void;
 
   constructor(
     private readonly log: Logger,
@@ -80,8 +86,7 @@ export class CasetaBridge {
       credentials = JSON.parse(await fs.readFile(this.credentialsFile, 'utf8'));
     } catch (e) {
       try {
-        credentials = await this.pair();
-        await fs.writeFile(this.credentialsFile, JSON.stringify(credentials), { mode: 0o600 });
+        credentials = await this.pairAndSave();
         this.log.info('Caseta: paired with the bridge.');
       } catch (error) {
         this.log.warn('Caseta: pairing failed (%s). Trying again.', (error as Error).message);
@@ -92,6 +97,12 @@ export class CasetaBridge {
     if (!this.stopped) {
       this.open(credentials);
     }
+  }
+
+  async pairAndSave(): Promise<Credentials> {
+    const credentials = await this.pair();
+    await fs.writeFile(this.credentialsFile, JSON.stringify(credentials), { mode: 0o600 });
+    return credentials;
   }
 
   stop() {
@@ -165,6 +176,7 @@ export class CasetaBridge {
       socket.on('error', error => reject(error));
       socket.on('secureConnect', () => {
         this.log.warn('Caseta: to pair, press the small button on the back of the bridge within 3 minutes.');
+        this.onWaiting?.();
       });
       const timer = setTimeout(() => socket.destroy(), BUTTON_TIMEOUT_MS);
     });
@@ -264,6 +276,7 @@ export class CasetaBridge {
       return;
     }
     this.log.info('Caseta: listening for Pico buttons.');
+    this.onReady?.();
     // Notices a bridge that has gone away without closing the connection.
     this.pingTimer = setInterval(() => {
       this.request('ReadRequest', '/server/1/status/ping').catch(() => socket?.destroy());

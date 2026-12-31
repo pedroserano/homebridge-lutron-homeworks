@@ -1,0 +1,187 @@
+<div class="card card-body mb-3">
+  <h5>Pico remotes</h5>
+  <p class="mb-2">Hold raise or lower on a Caseta Pico to dim your Homeworks lights. Needs a Caseta Smart Bridge.</p>
+  <div id="status" class="alert alert-info d-none mb-2" role="status"></div>
+  <div id="picos"></div>
+  <div id="setup">
+    <button type="button" id="find" class="btn btn-primary btn-sm">Find my bridge</button>
+    <div id="bridge" class="d-none mt-2">
+      <div class="input-group input-group-sm mb-2">
+        <select id="found" class="form-control d-none" aria-label="Bridges found"></select>
+        <input id="host" class="form-control" placeholder="Bridge IP address" aria-label="Bridge IP address">
+        <div class="input-group-append"><button type="button" id="pair" class="btn btn-primary">Pair</button></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(async () => {
+  const el = id => document.getElementById(id);
+  const make = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const status = (text, kind = 'info') => {
+    el('status').textContent = text;
+    el('status').className = 'alert mb-2 alert-' + kind + (text ? '' : ' d-none');
+  };
+  const reason = error => (error && error.message) || 'Something went wrong.';
+
+  // The form below edits the same config, so always start from the latest copy.
+  const read = async () => (await homebridge.getPluginConfig())[0] || { name: 'Lutron Homeworks', platform: 'LutronHomeworksEthernet' };
+  // Changes are made one at a time, so none is lost, and the form is then rebuilt: it keeps its own copy of
+  // the config, which would otherwise overwrite these settings the next time it was edited.
+  let changes = Promise.resolve();
+  const change = edit => {
+    changes = changes.then(async () => {
+      const config = await read();
+      edit(config);
+      await homebridge.updatePluginConfig([config]);
+      homebridge.hideSchemaForm();
+      await new Promise(resolve => setTimeout(resolve, 300));
+      homebridge.showSchemaForm();
+    });
+    return changes;
+  };
+  const entryFor = (config, pico) => (config.picos || []).find(p => p.serial === pico.serial)
+    || (config.picos || []).find(p => !p.serial && String(p.name).trim().toLowerCase() === pico.name.toLowerCase());
+
+  // Replaces one Pico's settings, leaving the others alone. A null entry removes it.
+  const store = (pico, entry) => change(config => {
+    const old = entryFor(config, pico);
+    const others = (config.picos || []).filter(p => p !== old);
+    config.picos = entry ? [...others, entry] : others;
+  });
+
+  async function lightChoices(config) {
+    const lights = new Map();
+    for (const light of await homebridge.request('/lights')) lights.set(light.address, light.name);
+    for (const device of config.devices || []) {
+      if (device.address) lights.set(device.address, device.name || device.address);
+    }
+    for (const ignored of config.ignoreDevices || []) lights.delete(ignored);
+    return [...lights].sort((a, b) => a[1].localeCompare(b[1]));
+  }
+
+  function checkbox(label, checked, onChange) {
+    const wrapper = make('label', 'd-block mb-0');
+    const input = make('input', 'mr-2 me-2');
+    input.type = 'checkbox';
+    input.checked = checked;
+    input.addEventListener('change', () => onChange(input.checked));
+    wrapper.append(input, document.createTextNode(label));
+    return wrapper;
+  }
+
+  function picoCard(pico, config, lights) {
+    const saved = entryFor(config, pico);
+    const state = {
+      use: Boolean(saved),
+      follow: saved ? saved.keypad || '' : '',
+      lights: new Set((saved && saved.lights) || []),
+      onOff: !saved || saved.onOff !== false,
+    };
+    const card = make('div', 'border rounded p-2 mb-2');
+    const body = make('div', 'mt-2 ml-4 ms-4');
+    const save = () => {
+      body.classList.toggle('d-none', !state.use);
+      if (!state.use) return store(pico, null);
+      const entry = { name: pico.name, serial: pico.serial, onOff: state.onOff };
+      if (state.follow) entry.keypad = state.follow;
+      else entry.lights = [...state.lights];
+      return store(pico, entry);
+    };
+
+    const title = checkbox(pico.name, state.use, value => { state.use = value; save(); });
+    title.classList.add('font-weight-bold', 'fw-bold');
+
+    const select = make('select', 'form-control form-control-sm mb-2');
+    select.setAttribute('aria-label', 'What ' + pico.name + ' controls');
+    select.append(new Option('The lights ticked below', ''));
+    for (const keypad of config.keypads || []) {
+      select.append(new Option('Follow the last button pressed on ' + (keypad.name || keypad.address), keypad.address));
+    }
+    select.value = state.follow;
+    const list = make('div', 'mb-2');
+    list.style.maxHeight = '12rem';
+    list.style.overflowY = 'auto';
+    for (const [address, name] of lights) {
+      list.append(checkbox(name, state.lights.has(address), value => {
+        if (value) state.lights.add(address);
+        else state.lights.delete(address);
+        save();
+      }));
+    }
+    select.addEventListener('change', () => {
+      state.follow = select.value;
+      list.classList.toggle('d-none', Boolean(state.follow));
+      save();
+    });
+    list.classList.toggle('d-none', Boolean(state.follow));
+    body.classList.toggle('d-none', !state.use);
+    body.append(select, list, checkbox('On and off buttons switch these lights', state.onOff, value => { state.onOff = value; save(); }));
+    card.append(title, body);
+    return card;
+  }
+
+  async function showPicos(host) {
+    status('Looking for your Picos...');
+    const picos = await homebridge.request('/picos', { host });
+    const config = await read();
+    const lights = await lightChoices(config);
+    el('picos').replaceChildren(...picos.map(pico => picoCard(pico, config, lights)));
+    status(picos.length ? 'Choose what each Pico controls, then press Save and restart the child bridge.'
+      : 'No Picos found. Add them to the bridge with the Lutron app, then reopen these settings.', 'success');
+    el('find').textContent = 'Set up the bridge again';
+  }
+
+  el('find').addEventListener('click', async () => {
+    el('find').disabled = true;
+    status('Searching your network...');
+    try {
+      const bridges = await homebridge.request('/discover');
+      const found = el('found');
+      found.replaceChildren(...bridges.map(b => new Option(b.name + ' (' + b.host + ')', b.host)));
+      found.classList.toggle('d-none', bridges.length < 2);
+      if (bridges.length) el('host').value = bridges[0].host;
+      el('bridge').classList.remove('d-none');
+      status(bridges.length ? 'Found your bridge. Press Pair.' : 'No bridge answered. Enter its IP address (the Lutron app shows it under network settings).');
+    } catch (error) {
+      el('bridge').classList.remove('d-none');
+      status(reason(error), 'danger');
+    }
+    el('find').disabled = false;
+  });
+  el('found').addEventListener('change', () => { el('host').value = el('found').value; });
+
+  homebridge.addEventListener('waiting', () => status('Now press the small button on the back of the Caseta bridge (within 3 minutes).', 'warning'));
+
+  el('pair').addEventListener('click', async () => {
+    const host = el('host').value.trim();
+    el('pair').disabled = true;
+    status('Contacting the bridge...');
+    try {
+      await homebridge.request('/pair', { host });
+      await change(config => { config.caseta = { ...config.caseta, host }; });
+      el('bridge').classList.add('d-none');
+      await showPicos(host);
+    } catch (error) {
+      status(reason(error), 'danger');
+    }
+    el('pair').disabled = false;
+  });
+
+  homebridge.showSchemaForm();
+  const config = await read();
+  if (config.caseta && config.caseta.host) {
+    try {
+      await showPicos(config.caseta.host);
+    } catch (error) {
+      status(reason(error), 'danger');
+    }
+  }
+})();
+</script>

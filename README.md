@@ -156,23 +156,22 @@ Set `"toggle": false` on a button or keypad to keep the LED but not toggle. To c
 
 Holding a keypad's up or down arrow brightens or dims the lights of the last button pressed on that keypad, and letting go stops them. It uses the same lights as toggling: those learned from the button's automation, or its `"lights"` list. Fans are left alone. After a restart, press a button on the keypad before using its arrows. The arrows are buttons 24 (up) and 23 (down); if you add one of them to the keypad's `buttons`, it acts as an ordinary button instead.
 
+# Requirements
+
+Node 22.12 or newer (22 or 24). Releases up to 0.9.0 also run on Node 18 and 20.
+
 # Pico remotes
 
 With a Caseta Smart Bridge (L-BDG2) or Smart Bridge Pro (L-BDGPRO2), a 5 button or 2 button raise/lower Pico can control Homeworks lights. Holding raise or lower ramps them until you let go, and the on and off buttons switch them. Fans are not ramped.
 
 1. Add the Pico to the Caseta bridge with the Lutron app.
-2. Give the bridge a fixed address in your router, and set it as `"caseta": { "host": "192.168.1.50" }`.
-3. Restart. The log asks you to press the small button on the back of the bridge, once.
-4. The log then names each Pico it finds. List the ones to use:
+2. In the Homebridge UI, open this plugin's settings. Under **Pico remotes**, press **Find my bridge**, then **Pair**, and press the small button on the back of the bridge when asked.
+3. Each Pico is listed by its name from the Lutron app. Turn on the ones to use, and tick their lights or choose a keypad to follow.
+4. Press **Save** and restart the plugin's child bridge.
 
-```json
-"picos": [
-  { "name": "Bedroom Pico", "lights": ["01:05:02:02", "01:04:01:04:03"] },
-  { "name": "Chair Pico", "keypad": "01:06:05" }
-]
-```
+With "follow a keypad", the Pico controls the lights of the last button pressed on that keypad. Turn off the on and off buttons if they run your own automations. Restart after adding a new Pico. Giving the bridge a fixed address in your router avoids having to set it up again if the address changes.
 
-`lights` are the lights the Pico controls. With `keypad` instead, it controls the lights of the last button pressed on that keypad. Set `"onOff": false` to use only raise and lower, for example if the on and off buttons run your own automations. Restart after adding a new Pico. The certificate from pairing is kept in `lutron-homeworks-caseta.json` in the Homebridge storage folder; delete it to pair again.
+Without the settings screen, set `"caseta": { "host": "192.168.1.50" }` and list each Pico as `{ "name": "Bedroom Pico", "lights": ["01:05:02:02"] }` or `{ "name": "Chair Pico", "keypad": "01:06:05" }` under `"picos"`, with `"onOff": false` to use only raise and lower; the log asks for the bridge button on the first start. The certificate from pairing is kept in `lutron-homeworks-caseta.json` in the Homebridge storage folder.
 
 # Lost connections
 

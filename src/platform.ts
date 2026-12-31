@@ -4,7 +4,7 @@ import { PLATFORM_NAME, PLUGIN_NAME } from './settings';
 import { LutronHomeworksPlatformAccessory } from './platformAccessory';
 import { ConnectionHandler, ConnectionConfig } from './connectionHandler';
 import { join } from 'path';
-import { CasetaBridge, Pico } from './caseta';
+import { CasetaBridge, CREDENTIALS_FILE, Pico } from './caseta';
 import { LutronKeypadAccessory, normalizeKeypadAddress } from './keypad';
 
 // Which HomeKit controls a keypad button gets.
@@ -28,6 +28,7 @@ const PICO_LOWER = 4;
 
 interface PicoConfig {
   name: string;
+  serial?: string;
   lights?: string[];
   keypad?: string;
   onOff?: boolean;
@@ -370,7 +371,8 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
   litToggleLights(address: string, button: number): string[] {
     const keypad = this.keypads.get(address);
     const config = keypad?.buttons.find(b => b.number === button);
-    if ((config?.toggle ?? keypad?.toggle) === false) {
+    // Either one turns it off: the settings screen saves "true" on every button, which mustn't undo the keypad's setting.
+    if (config?.toggle === false || keypad?.toggle === false) {
       return [];
     }
     return this.lightsFor(address, button).filter(light => (this.levels.get(light) || 0) > 0);
@@ -421,7 +423,7 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     if (!host) {
       return;
     }
-    const credentials = join(this.api.user.storagePath(), 'lutron-homeworks-caseta.json');
+    const credentials = join(this.api.user.storagePath(), CREDENTIALS_FILE);
     this.caseta = new CasetaBridge(this.log, String(host), credentials,
       pico => this.log.info('Caseta: found Pico "%s" (serial %s)%s', pico.name, pico.serial,
         this.picoConfig(pico) ? '' : ', which is not listed in "picos"'),
@@ -433,7 +435,12 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
   // Matched on the name shown in the Lutron app, with or without its area, or on the serial number.
   private picoConfig(pico: Pico): PicoConfig | undefined {
     const simplify = (text: unknown) => String(text).trim().toLowerCase();
-    return (Array.isArray(this.config.picos) ? this.config.picos as PicoConfig[] : []).find(config => {
+    const picos = Array.isArray(this.config.picos) ? this.config.picos as PicoConfig[] : [];
+    // The serial number, saved by the settings screen, still matches after a rename in the Lutron app.
+    return picos.find(config => config?.serial === pico.serial) || picos.find(config => {
+      if (config?.serial) {
+        return false;
+      }
       const wanted = simplify(config?.name);
       return wanted === simplify(pico.name) || wanted === pico.serial || simplify(pico.name).endsWith(' ' + wanted);
     });

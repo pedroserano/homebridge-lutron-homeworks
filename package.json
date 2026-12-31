@@ -16,12 +16,13 @@
   "homepage": "https://github.com/pedroserano/homebridge-lutron-homeworks#readme",
   "files": [
     "dist",
+    "homebridge-ui",
     "config.schema.json",
     "README.md",
     "LICENSE"
   ],
   "engines": {
-    "node": "^18.20.4 || ^20.15.1 || ^22 || ^24",
+    "node": "^22.12.0 || ^24",
     "homebridge": "^1.6.0 || ^2.0.0-beta.0"
   },
   "main": "dist/index.js",
@@ -40,7 +41,9 @@
     "telnet"
   ],
   "dependencies": {
+    "@homebridge/plugin-ui-utils": "^2.3.1",
     "@serialport/parser-readline": "^10.5.0",
+    "bonjour-service": "^1.4.4",
     "node-forge": "^1.7.0",
     "serialport": "^10.5.0"
   },
