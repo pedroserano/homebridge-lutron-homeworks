@@ -156,6 +156,24 @@ Set `"toggle": false` on a button or keypad to keep the LED but not toggle. To c
 
 Holding a keypad's up or down arrow brightens or dims the lights of the last button pressed on that keypad, and letting go stops them. It uses the same lights as toggling: those learned from the button's automation, or its `"lights"` list. Fans are left alone. After a restart, press a button on the keypad before using its arrows. The arrows are buttons 24 (up) and 23 (down); if you add one of them to the keypad's `buttons`, it acts as an ordinary button instead.
 
+# Pico remotes
+
+With a Caseta Smart Bridge (L-BDG2) or Smart Bridge Pro (L-BDGPRO2), a 5 button or 2 button raise/lower Pico can control Homeworks lights. Holding raise or lower ramps them until you let go, and the on and off buttons switch them. Fans are not ramped.
+
+1. Add the Pico to the Caseta bridge with the Lutron app.
+2. Give the bridge a fixed address in your router, and set it as `"caseta": { "host": "192.168.1.50" }`.
+3. Restart. The log asks you to press the small button on the back of the bridge, once.
+4. The log then names each Pico it finds. List the ones to use:
+
+```json
+"picos": [
+  { "name": "Bedroom Pico", "lights": ["01:05:02:02", "01:04:01:04:03"] },
+  { "name": "Chair Pico", "keypad": "01:06:05" }
+]
+```
+
+`lights` are the lights the Pico controls. With `keypad` instead, it controls the lights of the last button pressed on that keypad. Set `"onOff": false` to use only raise and lower, for example if the on and off buttons run your own automations. Restart after adding a new Pico. The certificate from pairing is kept in `lutron-homeworks-caseta.json` in the Homebridge storage folder; delete it to pair again.
+
 # Lost connections
 
 If the connection to the processor drops, or the processor isn't reachable at startup, the plugin retries after 1, 2, 5 and 10 seconds, then every 30 seconds. Once reconnected it turns monitoring back on and refreshes the state of known devices. Commands sent from HomeKit while disconnected are dropped, not queued.

@@ -197,6 +197,31 @@
             },
             "type": "array",
             "description": "List of devices to not add into HomeKit"
+         },
+         "caseta": {
+            "title": "Caseta Bridge (for Pico remotes)",
+            "type": "object",
+            "properties": {
+               "host": {
+                  "title": "Bridge IP Address",
+                  "type": "string",
+                  "description": "After saving, restart and press the button on the back of the bridge when the log asks."
+               }
+            }
+         },
+         "picos": {
+            "title": "Pico Remotes",
+            "type": "array",
+            "items": {
+               "type": "object",
+               "properties": {
+                  "name": { "title": "Name in the Lutron app, or serial number", "type": "string", "required": true },
+                  "lights": { "title": "Lights it controls", "type": "array", "items": { "title": "Light address", "type": "string" } },
+                  "keypad": { "title": "Or follow the last button pressed on this keypad", "type": "string" },
+                  "onOff": { "title": "On and off buttons switch the lights", "type": "boolean", "default": true }
+               }
+            },
+            "description": "Holding raise or lower on a Pico ramps these lights"
          }
       },
       "additionalProperties": true

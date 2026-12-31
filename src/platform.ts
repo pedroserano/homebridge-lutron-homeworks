@@ -3,6 +3,8 @@ import { API, DynamicPlatformPlugin, Logger, PlatformAccessory, PlatformConfig, 
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings';
 import { LutronHomeworksPlatformAccessory } from './platformAccessory';
 import { ConnectionHandler, ConnectionConfig } from './connectionHandler';
+import { join } from 'path';
+import { CasetaBridge, Pico } from './caseta';
 import { LutronKeypadAccessory, normalizeKeypadAddress } from './keypad';
 
 // Which HomeKit controls a keypad button gets.
@@ -17,6 +19,19 @@ interface KeypadConfig {
 
 // Light commands arriving this soon after a press are taken to be that button's HomeKit automation.
 const LEARN_LIGHTS_MS = 3000;
+
+// Button numbers on a Pico remote.
+const PICO_ON = 0;
+const PICO_OFF = 2;
+const PICO_RAISE = 3;
+const PICO_LOWER = 4;
+
+interface PicoConfig {
+  name: string;
+  lights?: string[];
+  keypad?: string;
+  onOff?: boolean;
+}
 
 // Turns "1.4.1.1.1", "[01:04:01:01:01]" etc. into the form the processor reports.
 function normalizeLightAddress(address: string): string {
@@ -44,6 +59,8 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
   private scanTimer?: NodeJS.Timeout;
   private levels = new Map<string, number>();
   private sentLeds = new Map<string, boolean>();
+  private caseta?: CasetaBridge;
+  private readonly picoRamps = new Map<string, string[]>();
   private learning?: { address: string; button: number; lights: Set<string>; heard: boolean; timer: NodeJS.Timeout };
 
   constructor(
@@ -192,7 +209,9 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
       // NO device discovery or writes here!
       this.restoreCachedAccessories();
       this.addConfiguredKeypads();
+      this.startCaseta();
     });
+    this.api.on('shutdown', () => this.caseta?.stop());
   }
 
   // Attach handlers to every cached accessory so it stays usable in HomeKit even if discovery never hears from it.
@@ -365,11 +384,19 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
 
   // Starts raising or lowering a button's lights, and returns which ones.
   startRamp(address: string, button: number, up: boolean): string[] {
-    // An arrow can follow the button before the learning window has closed.
+    return this.rampLights(this.lightsFor(this.closeLearning(address, button), button), up);
+  }
+
+  // An arrow can follow the button before the learning window has closed.
+  private closeLearning(address: string, button: number): string {
     if (this.learning?.address === address && this.learning.button === button) {
       this.finishLearning();
     }
-    const lights = this.lightsFor(address, button).filter(light => !this.isFan(light));
+    return address;
+  }
+
+  private rampLights(all: string[], up: boolean): string[] {
+    const lights = all.filter(light => !this.isFan(light));
     this.sendToDimmers(up ? 'RAISEDIM' : 'LOWERDIM', lights);
     return lights;
   }
@@ -387,6 +414,70 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     for (let i = 0; i < lights.length; i += 10) {
       this.connection.write(command + ', ' + lights.slice(i, i + 10).map(light => '[' + light + ']').join(', ') + '\r');
     }
+  }
+
+  private startCaseta() {
+    const host = (this.config.caseta as { host?: string } | undefined)?.host;
+    if (!host) {
+      return;
+    }
+    const credentials = join(this.api.user.storagePath(), 'lutron-homeworks-caseta.json');
+    this.caseta = new CasetaBridge(this.log, String(host), credentials,
+      pico => this.log.info('Caseta: found Pico "%s" (serial %s)%s', pico.name, pico.serial,
+        this.picoConfig(pico) ? '' : ', which is not listed in "picos"'),
+      (pico, button, pressed) => this.handlePico(pico, button, pressed),
+      () => this.releasePicos());
+    this.caseta.start();
+  }
+
+  // Matched on the name shown in the Lutron app, with or without its area, or on the serial number.
+  private picoConfig(pico: Pico): PicoConfig | undefined {
+    const simplify = (text: unknown) => String(text).trim().toLowerCase();
+    return (Array.isArray(this.config.picos) ? this.config.picos as PicoConfig[] : []).find(config => {
+      const wanted = simplify(config?.name);
+      return wanted === simplify(pico.name) || wanted === pico.serial || simplify(pico.name).endsWith(' ' + wanted);
+    });
+  }
+
+  private handlePico(pico: Pico, button: number, pressed: boolean) {
+    this.log.info('Caseta: Pico "%s" button %d %s', pico.name, button, pressed ? 'pressed' : 'released');
+    const config = this.picoConfig(pico);
+    if (!config) {
+      return;
+    }
+    const key = pico.serial + '/' + button;
+    if (!pressed) {
+      this.stopRamp(this.picoRamps.get(key) || []);
+      this.picoRamps.delete(key);
+      return;
+    }
+    const lights = this.picoLights(config);
+    if (button === PICO_RAISE || button === PICO_LOWER) {
+      this.picoRamps.set(key, this.rampLights(lights, button === PICO_RAISE));
+    } else if ((button === PICO_ON || button === PICO_OFF) && config.onOff !== false) {
+      for (const light of lights) {
+        const fadeTime = this.isFan(light) ? 0 : this.devices[light]?.['fadeTime'] ?? this.defaultFadeTime;
+        this.fade(light, button === PICO_ON ? 100 : 0, fadeTime);
+      }
+    }
+  }
+
+  // The listed lights, or else those of the last button pressed on the named keypad.
+  private picoLights(config: PicoConfig): string[] {
+    if (config.lights?.length) {
+      return config.lights;
+    }
+    const address = config.keypad ? normalizeKeypadAddress(String(config.keypad)) : null;
+    const button = address ? this.keypadHandlers.get(address)?.lastPressed() : undefined;
+    return address && button !== undefined ? this.lightsFor(this.closeLearning(address, button), button) : [];
+  }
+
+  // A release can't arrive once the bridge is gone, so stop whatever was ramping.
+  private releasePicos() {
+    for (const lights of this.picoRamps.values()) {
+      this.stopRamp(lights);
+    }
+    this.picoRamps.clear();
   }
 
   // Lights the button's LED while any of its lights is on. The processor ignores this for LEDs

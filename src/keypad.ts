@@ -55,6 +55,10 @@ export class LutronKeypadAccessory {
     }
   }
 
+  lastPressed(): number | undefined {
+    return this.lastButton;
+  }
+
   buttonNumbers(): number[] {
     return [...this.buttons];
   }
