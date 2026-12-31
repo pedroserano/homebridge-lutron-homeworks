@@ -363,6 +363,32 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     }
   }
 
+  // Starts raising or lowering a button's lights, and returns which ones.
+  startRamp(address: string, button: number, up: boolean): string[] {
+    // An arrow can follow the button before the learning window has closed.
+    if (this.learning?.address === address && this.learning.button === button) {
+      this.finishLearning();
+    }
+    const lights = this.lightsFor(address, button).filter(light => !this.isFan(light));
+    this.sendToDimmers(up ? 'RAISEDIM' : 'LOWERDIM', lights);
+    return lights;
+  }
+
+  stopRamp(lights: string[]) {
+    this.sendToDimmers('STOPDIM', lights);
+    // Ask where they ended up.
+    for (const light of lights) {
+      this.connection.write('RDL, [' + light + ']\r');
+    }
+  }
+
+  private sendToDimmers(command: string, lights: string[]) {
+    // The processor takes at most 10 addresses in one command.
+    for (let i = 0; i < lights.length; i += 10) {
+      this.connection.write(command + ', ' + lights.slice(i, i + 10).map(light => '[' + light + ']').join(', ') + '\r');
+    }
+  }
+
   // Lights the button's LED while any of its lights is on. The processor ignores this for LEDs
   // that HomeWorks programming already drives.
   private syncLed(address: string, button: number, force = false) {
@@ -509,7 +535,7 @@ export class LutronHomeworksPlatform implements DynamicPlatformPlugin {
     const button = Number(match[3]);
     this.log.info('Keypad [%s] button %d %s', address, button,
       { KBP: 'pressed', KBR: 'released', KBH: 'held', KBDT: 'double tapped' }[report]);
-    if (report === 'KBP' && this.learnKeypads && button >= 1 && button <= 24 && !this.keypadHandlers.get(address)?.hasButton(button)) {
+    if (report === 'KBP' && this.learnKeypads && button >= 1 && button <= 22 && !this.keypadHandlers.get(address)?.hasButton(button)) {
       this.addButton(address, button);
       // Ask for the LEDs so the new switch starts in the right state.
       this.connection.write('RKLS, [' + address + ']');

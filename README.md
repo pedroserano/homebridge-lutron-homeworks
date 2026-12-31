@@ -152,6 +152,10 @@ If you change an automation, turn the button's lights off and press it once. Onl
 
 Set `"toggle": false` on a button or keypad to keep the LED but not toggle. To choose the lights yourself instead of learning them, give a button a `"lights": ["01:05:01:03"]` list. HomeWorks ignores LED commands for an LED that its own programming still drives.
 
+# Arrow buttons
+
+Holding a keypad's up or down arrow brightens or dims the lights of the last button pressed on that keypad, and letting go stops them. It uses the same lights as toggling: those learned from the button's automation, or its `"lights"` list. Fans are left alone. After a restart, press a button on the keypad before using its arrows. The arrows are buttons 24 (up) and 23 (down); if you add one of them to the keypad's `buttons`, it acts as an ordinary button instead.
+
 # Lost connections
 
 If the connection to the processor drops, or the processor isn't reachable at startup, the plugin retries after 1, 2, 5 and 10 seconds, then every 30 seconds. Once reconnected it turns monitoring back on and refreshes the state of known devices. Commands sent from HomeKit while disconnected are dropped, not queued.

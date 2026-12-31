@@ -9,6 +9,10 @@ const DOUBLE_TAP_MS = 500;
 // Reports of a press arriving this soon after HomeKit simulated one are taken to be its echo.
 const ECHO_MS = 1000;
 
+// The arrows at the bottom of a keypad.
+const LOWER_BUTTON = 23;
+const RAISE_BUTTON = 24;
+
 // Turns "1:4:1", "[01.04.01]" etc. into the "01:04:01" form the processor reports.
 export function normalizeKeypadAddress(address: string): string | null {
   const parts = address.match(/\d+/g);
@@ -27,6 +31,9 @@ export class LutronKeypadAccessory {
   private readonly echoUntil = new Map<number, number>();
   private readonly litAtPress = new Map<number, string[]>();
   private leds = '';
+  private lastButton?: number;
+  // The lights each arrow being held is ramping.
+  private readonly ramping = new Map<number, string[]>();
 
   constructor(
     private readonly platform: LutronHomeworksPlatform,
@@ -125,10 +132,16 @@ export class LutronKeypadAccessory {
   // Turns the processor's press, release, hold and double tap reports into one HomeKit event.
   // A hold starts with a press, and a double tap follows a press and release.
   handleButton(report: string, button: number) {
+    // A button set up in the config is an ordinary button, whatever its number.
+    if ((button === LOWER_BUTTON || button === RAISE_BUTTON) && !this.buttons.has(button)) {
+      this.handleArrow(report, button);
+      return;
+    }
     const events = this.platform.Characteristic.ProgrammableSwitchEvent;
     if (report === 'KBP') {
       if (Date.now() >= (this.echoUntil.get(button) || 0)) {
         this.armed.add(button);
+        this.lastButton = button;
         // Remembered now, so that lights this same press turns on are never turned straight off.
         this.litAtPress.set(button, this.platform.litToggleLights(this.accessory.context.address, button));
       }
@@ -141,6 +154,17 @@ export class LutronKeypadAccessory {
       this.armed.delete(button);
       this.cancelSinglePress(button);
       this.sendEvent(button, report === 'KBH' ? events.LONG_PRESS : events.DOUBLE_PRESS);
+    }
+  }
+
+  // While an arrow is down, ramps the lights of the last button pressed on this keypad.
+  private handleArrow(report: string, button: number) {
+    if (report === 'KBP' && this.lastButton !== undefined) {
+      this.ramping.set(button,
+        this.platform.startRamp(this.accessory.context.address, this.lastButton, button === RAISE_BUTTON));
+    } else if (report === 'KBR') {
+      this.platform.stopRamp(this.ramping.get(button) || []);
+      this.ramping.delete(button);
     }
   }
 
